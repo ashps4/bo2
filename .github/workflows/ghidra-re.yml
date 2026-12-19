@@ -35,7 +35,7 @@ jobs:
             [ -e "$elf" ] || continue
             name=$(basename "$elf" .elf)
             echo "=== Analyzing $elf ==="
-            analyzeHeadless ./ghidra_proj "Proj_$name" \
+            "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" ./ghidra_proj "Proj_$name" \
               -import "$elf" \
               -processor x86:LE:64:default \
               -analysisTimeoutPerFile 2400 \
