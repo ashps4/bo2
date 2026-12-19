@@ -1,0 +1,48 @@
+name: Ghidra Headless Auto-RE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'binaries/**'
+      - 'scripts/**'
+      - '.github/workflows/ghidra-re.yml'
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Download & Extract Ghidra
+        run: |
+          GHIDRA_URL=$(curl -s https://github.com | grep "browser_download_url.*PUBLIC.*\.zip" | cut -d '"' -f 4)
+          wget -q "$GHIDRA_URL" -O ghidra.zip
+          unzip -q ghidra.zip -d ghidra_dir
+          mv ghidra_dir/ghidra_* ghidra
+
+      - name: Run Ghidra Headless Analysis on codmp.elf
+        run: |
+          mkdir -p ghidra_proj output
+          ./ghidra/support/analyzeHeadless ./ghidra_proj BO2_MP \
+            -import ./binaries/codmp.elf \
+            -processor x86:LE:64:default \
+            -scriptPath ./scripts \
+            -postScript find_offsets.py \
+            | tee ./output/offsets_report.txt
+
+      - name: Upload Offset Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bo2-codmp-offsets
+          path: ./output/offsets_report.txt
