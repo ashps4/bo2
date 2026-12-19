@@ -34,19 +34,24 @@ jobs:
           unzip -q ghidra.zip -d ghidra_tmp
           mv ghidra_tmp/ghidra_* ghidra
 
-      - name: Analyze codmp.elf with Ghidra Headless
+      - name: Analyze all ELFs in binaries/ with Ghidra Headless
         run: |
           mkdir -p ghidra_proj output
-          ./ghidra/support/analyzeHeadless ./ghidra_proj BO2_MP_Proj \
-            -import ./binaries/codmp.elf \
-            -processor x86:LE:64:default \
-            -analysisTimeoutPerFile 2400 \
-            -scriptPath ./scripts \
-            -postScript auto_re_bo2.py
+          for elf in ./binaries/*.elf; do
+            [ -e "$elf" ] || continue
+            name=$(basename "$elf" .elf)
+            echo "=== Analyzing $elf ==="
+            ./ghidra/support/analyzeHeadless ./ghidra_proj "Proj_$name" \
+              -import "$elf" \
+              -processor x86:LE:64:default \
+              -analysisTimeoutPerFile 2400 \
+              -scriptPath ./scripts \
+              -postScript auto_re_bo2.py
+          done
 
-      - name: Upload All RE Artifacts (offsets.h + C-Code + Report)
+      - name: Upload All RE Artifacts (offsets.h + Dvars + C-Code)
         uses: actions/upload-artifact@v4
         with:
-          name: bo2-codmp-full-re-dump
+          name: bo2-full-re-dump
           path: output/
           retention-days: 30
