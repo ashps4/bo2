@@ -23,16 +23,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Download & Extract Latest Ghidra
-        run: |
-          GHIDRA_URL=$(curl -s https://github.com \
-            | grep "browser_download_url.*PUBLIC.*\.zip" \
-            | head -n 1 \
-            | cut -d '"' -f 4)
-          echo "Downloading: $GHIDRA_URL"
-          wget -q "$GHIDRA_URL" -O ghidra.zip
-          unzip -q ghidra.zip -d ghidra_tmp
-          mv ghidra_tmp/ghidra_* ghidra
+      - name: Setup Ghidra
+        uses: antoniovazquezblanco/setup-ghidra@v2
+        with:
+          version: '11.3.2'
 
       - name: Analyze all ELFs in binaries/ with Ghidra Headless
         run: |
@@ -41,7 +35,7 @@ jobs:
             [ -e "$elf" ] || continue
             name=$(basename "$elf" .elf)
             echo "=== Analyzing $elf ==="
-            ./ghidra/support/analyzeHeadless ./ghidra_proj "Proj_$name" \
+            analyzeHeadless ./ghidra_proj "Proj_$name" \
               -import "$elf" \
               -processor x86:LE:64:default \
               -analysisTimeoutPerFile 2400 \
