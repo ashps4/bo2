@@ -2,7 +2,6 @@
 import os
 from ghidra.app.decompiler import DecompInterface
 from ghidra.util.task import ConsoleTaskMonitor
-from ghidra.program.model.symbol import RefType
 
 program = getCurrentProgram()
 listing = program.getListing()
@@ -14,7 +13,8 @@ decomp = DecompInterface()
 decomp.openProgram(program)
 monitor = ConsoleTaskMonitor()
 
-out_dir = "output"
+prog_tag = program.getName().replace(".elf", "")
+out_dir = os.path.join("output", prog_tag)
 if not os.path.exists(out_dir):
     os.makedirs(out_dir)
 
@@ -28,6 +28,7 @@ header_lines = [
     ""
 ]
 decompiled_lines = []
+dvar_register_funcs = set()
 
 def log(msg):
     print(msg)
@@ -65,17 +66,16 @@ def get_called_functions(func):
 log("=== START FULL AUTO-RE: {} ===".format(program.getName()))
 log("Image Base: 0x{:X}\n".format(base_addr))
 
-# Wichtige Ziel-Strings für BO2 MP (Pre-Game, Dvars, ServerCommands, Lobby)
 search_targets = {
     "setclientdvar": "PlayerCmd_SetClientDvar",
     "EXE_SERVERCOMMANDOVERFLOW": "SV_GameSendServerCommand_Inner",
     "v %s \"%s\"": "SetClientDvar_FormatRef",
-    "cg_fov": "FOV_Dvar_Ref",
+    "cg_fov": "Dvar_Anchor_FOV",
+    "g_speed": "Dvar_Anchor_Speed",
+    "r_znear": "Dvar_Anchor_ZNear",
     "party_maxplayers": "Party_Lobby_Ref",
     "clanname": "ClanTag_Ref",
-    "live_anticheat": "AntiCheat_Ref",
-    "Cbuf_AddText": "Cbuf_AddText_Ref",
-    "Dvar_FindMalleableVar": "Dvar_FindVar_Ref"
+    "Cbuf_AddText": "Cbuf_AddText_Ref"
 }
 
 found_offsets = {}
@@ -87,7 +87,7 @@ while data_iter.hasNext():
         continue
     val = str(data.getValue())
     for key, label in search_targets.items():
-        if key.lower() in val.lower():
+        if key.lower() == val.lower() or (len(key) > 8 and key.lower() in val.lower()):
             addr = data.getAddress()
             log("[STRING] '{}' @ 0x{:X}".format(val[:80], addr.getOffset()))
             for ref in ref_mgr.getReferencesTo(addr):
@@ -101,18 +101,10 @@ while data_iter.hasNext():
                     ))
                     dump_decompiled(func, "{} ({})".format(label, key))
 
-                    # Spezial-Analyse: Aus PlayerCmd_SetClientDvar direkt SV_GameSendServerCommand ziehen
-                    if key == "setclientdvar" or key == "v %s \"%s\"":
-                        calls = get_called_functions(func)
-                        log("  -> Sub-Calls inside {}:".format(func.getName()))
-                        for call_site, sub_func in calls:
-                            sub_entry = sub_func.getEntryPoint().getOffset()
-                            sub_rel = sub_entry - base_addr
-                            param_count = sub_func.getParameterCount()
-                            log("     * Call @ 0x{:X} -> {} (Entry: 0x{:X} | Rel: 0x{:X} | Params: {})".format(
-                                call_site, sub_func.getName(), sub_entry, sub_rel, param_count
-                            ))
-                            if param_count == 3:
+                    if key in ("setclientdvar", "v %s \"%s\""):
+                        for call_site, sub_func in get_called_functions(func):
+                            sub_rel = sub_func.getEntryPoint().getOffset() - base_addr
+                            if sub_func.getParameterCount() == 3:
                                 found_offsets["SV_GameSendServerCommand"] = sub_rel
                                 dump_decompiled(sub_func, "CANDIDATE_SV_GameSendServerCommand")
 
@@ -122,7 +114,34 @@ while data_iter.hasNext():
                     if key == "clanname" and "Party_ClanTag_Func" not in found_offsets:
                         found_offsets["Party_ClanTag_Func"] = rel
 
-# C++ Header Datei schreiben
+                    # Dvar_Register*-Funktionen über Anker-Dvars einsammeln
+                    if label.startswith("Dvar_Anchor_"):
+                        for call_site, sub_func in get_called_functions(func):
+                            if sub_func.getParameterCount() >= 4:
+                                dvar_register_funcs.add(sub_func)
+                                found_offsets["Dvar_Register_" + sub_func.getName()] = sub_func.getEntryPoint().getOffset() - base_addr
+
+# Alle Aufrufe auf Dvar_Register* scannen, um die Dvar-Namen (1. Argument = RDI) zu dumpen
+dumped_dvars = set()
+for reg_func in dvar_register_funcs:
+    reg_addr = reg_func.getEntryPoint()
+    for ref in ref_mgr.getReferencesTo(reg_addr):
+        call_addr = ref.getFromAddress()
+        # Rückwärts bis zu 12 Instruktionen nach dem String-Pointer für RDI/EDI suchen
+        inst = listing.getInstructionAt(call_addr)
+        for _ in range(12):
+            if inst is None:
+                break
+            inst = inst.getPrevious()
+            if inst is None:
+                break
+            for op_ref in inst.getReferencesFrom():
+                d = listing.getDefinedDataAt(op_ref.getToAddress())
+                if d is not None and d.hasStringValue():
+                    s = str(d.getValue()).strip('"')
+                    if 2 <= len(s) <= 64 and " " not in s and "/" not in s:
+                        dumped_dvars.add(s)
+
 for name, rel_off in sorted(found_offsets.items()):
     header_lines.append("constexpr uintptr_t OFFSET_{} = 0x{:X};".format(name.upper(), rel_off))
 
@@ -135,4 +154,7 @@ with open(os.path.join(out_dir, "offsets.h"), "w") as f:
 with open(os.path.join(out_dir, "decompiled_functions.c"), "w") as f:
     f.write("\n".join(decompiled_lines))
 
-log("\n=== DONE! Files written to output/ ===")
+with open(os.path.join(out_dir, "dvars_dump.txt"), "w") as f:
+    f.write("\n".join(sorted(dumped_dvars)))
+
+log("\n=== DONE! Dumped {} Dvars into {}/dvars_dump.txt ===".format(len(dumped_dvars), out_dir))
