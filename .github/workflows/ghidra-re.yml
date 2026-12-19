@@ -1,4 +1,4 @@
-name: Ghidra Headless Auto-RE
+name: Ghidra Full Auto-RE (BO2 PS4)
 
 on:
   workflow_dispatch:
@@ -9,14 +9,13 @@ on:
       - '.github/workflows/ghidra-re.yml'
 
 jobs:
-  analyze:
+  reverse-engineer:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-        with:
-          lfs: true
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -24,25 +23,30 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Download & Extract Ghidra
+      - name: Download & Extract Latest Ghidra
         run: |
-          GHIDRA_URL=$(curl -s https://github.com | grep "browser_download_url.*PUBLIC.*\.zip" | cut -d '"' -f 4)
+          GHIDRA_URL=$(curl -s https://github.com \
+            | grep "browser_download_url.*PUBLIC.*\.zip" \
+            | head -n 1 \
+            | cut -d '"' -f 4)
+          echo "Downloading: $GHIDRA_URL"
           wget -q "$GHIDRA_URL" -O ghidra.zip
-          unzip -q ghidra.zip -d ghidra_dir
-          mv ghidra_dir/ghidra_* ghidra
+          unzip -q ghidra.zip -d ghidra_tmp
+          mv ghidra_tmp/ghidra_* ghidra
 
-      - name: Run Ghidra Headless Analysis on codmp.elf
+      - name: Analyze codmp.elf with Ghidra Headless
         run: |
           mkdir -p ghidra_proj output
-          ./ghidra/support/analyzeHeadless ./ghidra_proj BO2_MP \
+          ./ghidra/support/analyzeHeadless ./ghidra_proj BO2_MP_Proj \
             -import ./binaries/codmp.elf \
             -processor x86:LE:64:default \
+            -analysisTimeoutPerFile 2400 \
             -scriptPath ./scripts \
-            -postScript find_offsets.py \
-            | tee ./output/offsets_report.txt
+            -postScript auto_re_bo2.py
 
-      - name: Upload Offset Report
+      - name: Upload All RE Artifacts (offsets.h + C-Code + Report)
         uses: actions/upload-artifact@v4
         with:
-          name: bo2-codmp-offsets
-          path: ./output/offsets_report.txt
+          name: bo2-codmp-full-re-dump
+          path: output/
+          retention-days: 30
