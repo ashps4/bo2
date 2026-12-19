@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # @category Analysis
 import os
 from ghidra.app.decompiler import DecompInterface
@@ -114,20 +115,17 @@ while data_iter.hasNext():
                     if key == "clanname" and "Party_ClanTag_Func" not in found_offsets:
                         found_offsets["Party_ClanTag_Func"] = rel
 
-                    # Dvar_Register*-Funktionen über Anker-Dvars einsammeln
                     if label.startswith("Dvar_Anchor_"):
                         for call_site, sub_func in get_called_functions(func):
                             if sub_func.getParameterCount() >= 4:
                                 dvar_register_funcs.add(sub_func)
                                 found_offsets["Dvar_Register_" + sub_func.getName()] = sub_func.getEntryPoint().getOffset() - base_addr
 
-# Alle Aufrufe auf Dvar_Register* scannen, um die Dvar-Namen (1. Argument = RDI) zu dumpen
 dumped_dvars = set()
 for reg_func in dvar_register_funcs:
     reg_addr = reg_func.getEntryPoint()
     for ref in ref_mgr.getReferencesTo(reg_addr):
         call_addr = ref.getFromAddress()
-        # Rückwärts bis zu 12 Instruktionen nach dem String-Pointer für RDI/EDI suchen
         inst = listing.getInstructionAt(call_addr)
         for _ in range(12):
             if inst is None:
